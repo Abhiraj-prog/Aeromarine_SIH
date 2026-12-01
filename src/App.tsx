@@ -31,7 +31,6 @@ export default function App() {
     }, 350);
   }, []);
 
-  // 3-state toggle: full -> collapsed (icon-only) -> hidden (fullscreen) -> full
   const handleToggleSidebar = () => {
     if (window.innerWidth < 1024) {
       setMobileDrawerOpen((prev) => !prev);
@@ -67,6 +66,10 @@ export default function App() {
     setNotificationsList([]);
   };
 
+  const handleAddNotification = (newNotif: AppNotification) => {
+    setNotificationsList((prev) => [newNotif, ...prev]);
+  };
+
   const handleSelectNotification = (notif: AppNotification) => {
     handleMarkAsRead(notif.id);
     if (notif.targetSection) {
@@ -92,7 +95,7 @@ export default function App() {
           />
         );
       case "oil-spill":
-        return <OilSpillDetection />;
+        return <OilSpillDetection onAddNotification={handleAddNotification} />;
       case "incident-reports":
         return <IncidentReports />;
       case "analytics":

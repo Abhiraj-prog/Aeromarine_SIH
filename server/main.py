@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from ml.model_loader import load_model_on_startup
 from routers import detect, incidents, vessels
+from automation import REPORTS_DIR
 
 
 import threading
@@ -31,9 +32,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="AeroMarine AI Backend", version="0.1.0", lifespan=lifespan)
 
-# CORS stays permissive for local dev (running frontend and backend as two
-# separate processes on different ports). It's a no-op once the frontend is
-# served from this same origin below.
+# CORS stays permissive for local dev
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=r"http://(localhost|127\.0\.0\.1|\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}):\d+",
@@ -50,6 +49,10 @@ app.include_router(vessels.router)
 def health():
     return {"status": "ok", "service": "aeromarine-ai-backend"}
 
+
+# Mount generated reports directory for static PDF downloads
+REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/reports", StaticFiles(directory=str(REPORTS_DIR)), name="reports")
 
 # Serve the built frontend (npm run build -> ../dist) from this same server,
 # so the whole app is reachable from a single host:port. API routes above are

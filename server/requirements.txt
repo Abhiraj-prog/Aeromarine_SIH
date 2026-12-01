@@ -8,3 +8,5 @@ opencv-python-headless
 python-multipart
 httpx
 python-dotenv
+fpdf2
+watchdog

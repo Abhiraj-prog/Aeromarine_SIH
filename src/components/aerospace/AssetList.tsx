@@ -4,14 +4,13 @@ import {
   Ship,
 } from "lucide-react";
 import type { AerospaceAsset } from "../../types/aerospace";
+import { getShipImageForAsset } from "./shipIcons";
 
 interface AssetListProps {
   assets: AerospaceAsset[];
   selectedAssetId: string | null;
   onSelectAsset: (id: string) => void;
 }
-
-function getTypeIcon() { return <Ship size={15} className="text-[var(--text-primary)]" />; }
 
 export default function AssetList({
   assets,
@@ -70,8 +69,12 @@ export default function AssetList({
                 >
                   <td className="px-3 py-2.5">
                     <div className="flex items-center gap-2">
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--text-primary)]">
-                        {getTypeIcon()}
+                      <span className="flex h-7 w-9 shrink-0 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--card)] p-0.5">
+                        <img
+                          src={getShipImageForAsset(asset)}
+                          alt={asset.name}
+                          className="h-full w-full object-contain"
+                        />
                       </span>
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">

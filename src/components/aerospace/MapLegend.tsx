@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ChevronDown, ChevronUp, Layers } from "lucide-react";
+import ship1Img from "../../assets/ships/ship-1.png";
 
 interface MapLegendProps {
   className?: string;
@@ -48,10 +49,10 @@ export default function MapLegend({ className = "" }: MapLegendProps) {
 
           <div className="h-px bg-[var(--border)] my-1" />
 
-          {/* Watership - Monochrome icon & label */}
+          {/* Watership - Ship sprite icon & label */}
           <div className="flex items-center gap-2">
-            <span className="text-[11px]">⚪</span>
-            <span className="font-medium text-[var(--text-primary)]">WATERSHIP</span>
+            <img src={ship1Img} alt="Vessel" className="h-3.5 w-5 object-contain" />
+            <span className="font-medium text-[var(--text-primary)]">VESSEL / SHIP</span>
           </div>
 
         </div>

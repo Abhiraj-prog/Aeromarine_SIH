@@ -1,18 +1,39 @@
 import L from "leaflet";
-import type { MaritimeAsset, AssetStatus } from "../../types/maritime";
+import type { MaritimeAsset } from "../../types/maritime";
+import { getShipImageForAsset } from "./shipIcons";
 
-const colors: Record<AssetStatus, string> = { active: "#ffffff", warning: "#f8fafc", inactive: "#94a3b8" };
+function escapeAttr(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
 
-export function createMaritimeDivIcon(asset: MaritimeAsset, isSelected: boolean, _currentZoom?: number): L.DivIcon {
-  const size = isSelected ? 38 : 28;
-  const color = colors[asset.status] || "#f8fafc";
-  const strokeColor = "#0f172a";
-  // ONLY show label if the ship is explicitly selected by the user
+export function createMaritimeDivIcon(asset: MaritimeAsset, isSelected: boolean, currentZoom?: number): L.DivIcon {
+  const zoomScale = currentZoom && currentZoom >= 5 ? 1.18 : 1;
+  const width = Math.round((isSelected ? 58 : 44) * zoomScale);
+  const height = Math.round((isSelected ? 40 : 30) * zoomScale);
+  const shipSrc = getShipImageForAsset(asset);
   const showLabel = isSelected;
+
+  // Keep isometric ship sprites upright: flip horizontally for westbound headings (180..360 deg)
+  // and apply subtle pitch alignment so ships track along their routes cleanly.
+  const heading = ((asset.heading % 360) + 360) % 360;
+  const isWestbound = heading > 180;
+  const tiltDeg = isWestbound
+    ? Math.round((heading - 235) * 0.22)
+    : Math.round((heading - 125) * 0.22);
+  const imgTransform = isWestbound
+    ? `rotate(${tiltDeg}deg) scaleX(-1)`
+    : `rotate(${tiltDeg}deg)`;
+
+  const dropShadow = isSelected
+    ? "drop-shadow(0 0 8px rgba(255, 255, 255, 0.9)) drop-shadow(0 3px 6px rgba(0, 0, 0, 0.7))"
+    : asset.status === "warning"
+    ? "drop-shadow(0 0 6px rgba(245, 158, 11, 0.85)) drop-shadow(0 2px 5px rgba(0, 0, 0, 0.65))"
+    : "drop-shadow(0 2px 5px rgba(0, 0, 0, 0.65))";
+
   return L.divIcon({
     className: "aerospace-marker-div",
-    iconSize: [size, size],
-    iconAnchor: [size / 2, size / 2],
-    html: `<div class="aerospace-marker-wrapper relative flex flex-col items-center" style="width:${size}px;height:${size}px"><div style="width:${size}px;height:${size}px;transform:rotate(${asset.heading}deg)"><svg width="${size}" height="${size}" viewBox="0 0 28 32" fill="${color}" stroke="${strokeColor}" stroke-width="1.8" filter="drop-shadow(0 2px 5px rgba(0,0,0,0.5))"><path d="M14 2 C16.5 4.5 19 9 19 22 C19 26 16.8 28.5 14 29 C11.2 28.5 9 26 9 22 C9 9 11.5 4.5 14 2 Z"/><rect x="11.5" y="15" width="5" height="6" rx="1" fill="#0f172a"/></svg></div>${showLabel ? `<div class="absolute top-full mt-1.5 whitespace-nowrap rounded bg-[var(--map-ui-bg)] border border-[var(--border-strong)] px-1.5 py-0.5 text-[9.5px] font-mono text-[var(--text-primary)] shadow-md"><span class="font-semibold">${asset.name}</span><span class="text-[var(--text-muted)] ml-1">[${asset.speed} kts · ${asset.heading}°]</span></div>` : ""}</div>`
+    iconSize: [width, height],
+    iconAnchor: [width / 2, height / 2],
+    html: `<div class="aerospace-marker-wrapper relative flex flex-col items-center justify-center" style="width:${width}px;height:${height}px"><img src="${shipSrc}" alt="${escapeAttr(asset.name)}" draggable="false" style="width:${width}px;height:${height}px;object-fit:contain;transform:${imgTransform};filter:${dropShadow};transition:transform 0.4s ease;" />${showLabel ? `<div class="absolute top-full mt-1.5 whitespace-nowrap rounded bg-[var(--map-ui-bg)] border border-[var(--border-strong)] px-1.5 py-0.5 text-[9.5px] font-mono text-[var(--text-primary)] shadow-md"><span class="font-semibold">${escapeAttr(asset.name)}</span><span class="text-[var(--text-muted)] ml-1">[${asset.speed} kts · ${asset.heading}°]</span></div>` : ""}</div>`
   });
 }

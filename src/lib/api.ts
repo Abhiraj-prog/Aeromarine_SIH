@@ -14,6 +14,12 @@ export interface SpillDetectionResult {
   overlayPngBase64: string;
   originalSize: { width: number; height: number };
   modelInputSize: number;
+  auto_reported?: boolean;
+  incident_id?: string | null;
+  report_download_url?: string | null;
+  dispatch_status?: string;
+  severity?: string;
+  coordinates?: string;
 }
 
 export async function detectSpill(file: File, coverageAreaKm2 = 100): Promise<SpillDetectionResult> {
@@ -64,4 +70,3 @@ export async function checkBackendHealth(): Promise<boolean> {
     return false;
   }
 }
-

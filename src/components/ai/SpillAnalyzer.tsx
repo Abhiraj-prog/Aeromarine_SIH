@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Cpu, Loader2, ServerOff, UploadCloud } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Cpu, Download, Loader2, ServerOff, UploadCloud } from "lucide-react";
 import { checkBackendHealth, detectSpill, getModelStatus, type ModelStatus, type SpillDetectionResult } from "../../lib/api";
+import type { AppNotification } from "../../types";
 
 type Status = "idle" | "checking" | "offline" | "ready";
 
-export default function SpillAnalyzer() {
+interface SpillAnalyzerProps {
+  onAddNotification?: (notif: AppNotification) => void;
+}
+
+export default function SpillAnalyzer({ onAddNotification }: SpillAnalyzerProps) {
   const [backendStatus, setBackendStatus] = useState<Status>("checking");
   const [modelInfo, setModelInfo] = useState<ModelStatus | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -13,6 +18,7 @@ export default function SpillAnalyzer() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SpillDetectionResult | null>(null);
+  const [downloadTriggered, setDownloadTriggered] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -28,6 +34,7 @@ export default function SpillAnalyzer() {
     setFile(f);
     setResult(null);
     setError(null);
+    setDownloadTriggered(false);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(f ? URL.createObjectURL(f) : null);
   }
@@ -36,13 +43,53 @@ export default function SpillAnalyzer() {
     if (!file) return;
     setLoading(true);
     setError(null);
+    setDownloadTriggered(false);
     try {
       const res = await detectSpill(file, coverageAreaKm2);
       setResult(res);
+
+      // Autonomous Zero-Click Reporting Pipeline Trigger
+      if (res.auto_reported && res.report_download_url) {
+        // 1. Silent automatic browser download of generated PDF
+        triggerSilentDownload(res.report_download_url, `${res.incident_id || "incident-report"}.pdf`);
+        setDownloadTriggered(true);
+
+        // 2. Dispatch entry into Notification Center state
+        if (onAddNotification) {
+          const nowStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+          const notif: AppNotification = {
+            id: `notif-${Date.now()}`,
+            severity: res.severity === "CRITICAL" ? "critical" : "warning",
+            title: `Auto-Report Generated: ${res.incident_id}`,
+            detail: `Autonomous spill report (${res.areaKm2} km², ${res.confidence}% conf) generated & dispatched. PDF auto-downloaded.`,
+            time: `${nowStr} (Just now)`,
+            read: false,
+            location: res.coordinates || "1.264°N, 103.820°E",
+            incidentId: res.incident_id || undefined,
+            targetSection: "live-monitor",
+          };
+          onAddNotification(notif);
+        }
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Analysis failed");
     } finally {
       setLoading(false);
+    }
+  }
+
+  function triggerSilentDownload(url: string, filename: string) {
+    try {
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", filename);
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (err) {
+      console.warn("Silent download trigger encountered:", err);
     }
   }
 
@@ -85,7 +132,7 @@ export default function SpillAnalyzer() {
               <>
                 <UploadCloud size={22} />
                 <span className="text-[11.5px]">Click to upload Satellite SAR or Aerial/Drone Optical image</span>
-                <span className="text-[10px] text-text-muted">Supports PNG, JPG, JPEG with auto contrast enhancement</span>
+                <span className="text-[10px] text-text-muted">Supports PNG, JPG, JPEG, TIFF with auto zero-click reporting</span>
               </>
             )}
           </button>
@@ -114,7 +161,7 @@ export default function SpillAnalyzer() {
             className="focus-ring mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-text-primary px-3 py-2 text-[12.5px] font-semibold text-background hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 transition-opacity"
           >
             {loading ? <Loader2 size={14} className="animate-spin" /> : <UploadCloud size={14} />}
-            {loading ? "Running model…" : "Run Detection"}
+            {loading ? "Running model & autonomous checks…" : "Run Detection"}
           </button>
 
           {error && (
@@ -147,16 +194,45 @@ export default function SpillAnalyzer() {
 
       {result && (
         <div className="mt-4 space-y-3">
+          {/* Autonomous Pipeline Banner */}
+          {result.auto_reported && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-emerald-400">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 size={18} className="text-emerald-400" />
+                <div>
+                  <p className="text-[12px] font-semibold">
+                    100% Autonomous Pipeline Executed: {result.incident_id}
+                  </p>
+                  <p className="text-[11px] text-emerald-300/80">
+                    Threshold passed. Background PDF report generated, email & webhook alerts dispatched.
+                  </p>
+                </div>
+              </div>
+
+              {result.report_download_url && (
+                <a
+                  href={result.report_download_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-1.5 rounded-md bg-emerald-500/20 px-3 py-1 text-[11.5px] font-medium text-emerald-300 hover:bg-emerald-500/30 transition-colors"
+                >
+                  {downloadTriggered ? <CheckCircle2 size={13} /> : <Download size={13} />}
+                  <span>{downloadTriggered ? "Downloaded Auto PDF" : "Download PDF Report"}</span>
+                </a>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-hover/50 px-3 py-1.5 text-[11px] text-text-secondary">
             <span>Input Type: <strong className="text-text-primary font-medium">{result.imageType || "Analyzed"}</strong></span>
-            <span>Pipeline: <strong className="text-text-primary font-medium">{result.enhancementApplied || "Adaptive CLAHE"}</strong></span>
+            <span>Pipeline: <strong className="text-text-primary font-medium">{result.enhancementApplied || "Adaptive CLAHE + Autonomous Reporting"}</strong></span>
           </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <Stat label="Spill Detected" value={result.spillDetected ? "Yes" : "No"} accent={result.spillDetected ? "text-red-400 font-bold" : "text-text-primary"} />
             <Stat label="Estimated Area" value={`${result.areaKm2} km²`} accent="text-text-primary" />
             <Stat label="Model Confidence" value={`${result.confidence}%`} accent="text-text-primary" />
-            <Stat label="Pixel Coverage" value={`${(result.spillPixelFraction * 100).toFixed(2)}%`} accent="text-text-secondary" />
+            <Stat label="Auto-Reported" value={result.auto_reported ? "Yes (Zero-Click)" : "No (< Threshold)"} accent={result.auto_reported ? "text-emerald-400 font-semibold" : "text-text-secondary"} />
           </div>
         </div>
       )}
