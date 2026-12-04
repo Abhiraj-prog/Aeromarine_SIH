@@ -7,7 +7,27 @@ function escapeAttr(value: string): string {
 }
 
 export function createMaritimeDivIcon(asset: MaritimeAsset, isSelected: boolean, currentZoom?: number): L.DivIcon {
-  const zoomScale = currentZoom && currentZoom >= 5 ? 1.18 : 1;
+  const heading = ((asset.heading % 360) + 360) % 360;
+
+  // At global/continental zoom (<= 4), render sleek 10px directional chevron markers
+  if (!isSelected && currentZoom !== undefined && currentZoom <= 4) {
+    const color =
+      asset.status === "warning"
+        ? "#ef4444"
+        : asset.vesselType === "Tanker" || asset.vesselType === "LNG"
+        ? "#f59e0b"
+        : asset.vesselType === "Container"
+        ? "#38bdf8"
+        : "#34d399";
+    return L.divIcon({
+      className: "aerospace-marker-div",
+      iconSize: [10, 10],
+      iconAnchor: [5, 5],
+      html: `<div style="width:10px;height:10px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.8));"><svg width="10" height="10" viewBox="0 0 16 16" style="transform:rotate(${heading}deg);"><path d="M8 1L13 14L8 11L3 14L8 1Z" fill="${color}" stroke="#0f172a" stroke-width="1"/></svg></div>`,
+    });
+  }
+
+  const zoomScale = currentZoom && currentZoom >= 6 ? 1.15 : 1;
   const width = Math.round((isSelected ? 58 : 44) * zoomScale);
   const height = Math.round((isSelected ? 40 : 30) * zoomScale);
   const shipSrc = getShipImageForAsset(asset);
@@ -15,7 +35,6 @@ export function createMaritimeDivIcon(asset: MaritimeAsset, isSelected: boolean,
 
   // Keep isometric ship sprites upright: flip horizontally for westbound headings (180..360 deg)
   // and apply subtle pitch alignment so ships track along their routes cleanly.
-  const heading = ((asset.heading % 360) + 360) % 360;
   const isWestbound = heading > 180;
   const tiltDeg = isWestbound
     ? Math.round((heading - 235) * 0.22)

@@ -12,7 +12,14 @@ import { initialNotifications } from "./data/notifications";
 export type SidebarMode = "full" | "collapsed" | "hidden";
 
 export default function App() {
-  const [section, setSection] = useState<SectionKey>("live-monitor");
+  const [section, setSectionState] = useState<SectionKey>(() => {
+    const saved = sessionStorage.getItem("aeromarine_active_section");
+    return (saved as SectionKey) || "live-monitor";
+  });
+  const setSection = useCallback((next: SectionKey) => {
+    sessionStorage.setItem("aeromarine_active_section", next);
+    setSectionState(next);
+  }, []);
   const [sidebarMode, setSidebarMode] = useState<SidebarMode>("full");
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [notificationsList, setNotificationsList] = useState<AppNotification[]>(initialNotifications);

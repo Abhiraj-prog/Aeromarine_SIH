@@ -429,20 +429,53 @@ VESSELS_DATA.extend([
     },
 ])
 
+from services.ais_harvester import (
+    advance_global_vessels,
+    enrich_vessel_details,
+    fetch_ais_vessels,
+    get_ais_source,
+    get_cached_vessels,
+)
+
+@router.get("/{mmsi}/enrich")
+async def enrich_vessel(mmsi: str):
+    """On-demand vessel metadata enrichment via SQLite cache / VesselAPI."""
+    return await enrich_vessel_details(mmsi)
+
+
+@router.post("/sync")
+async def sync_vessels():
+    """Fetch live AIS vessel positions, advance corridors, and update the in-memory cache."""
+    vessels = await fetch_ais_vessels()
+    advance_global_vessels(vessels, dt_seconds=10.0)
+    return {"status": "ok", "source": get_ais_source(), "count": len(vessels)}
+
+
 @router.get("")
-def get_vessels():
+async def get_vessels():
     """
-    Returns normalized list of all contextual maritime vessels with their
-    latest AIS position and historical track coordinates for polyline rendering.
+    Returns normalized list of live-fetched AIS vessels with their
+    accumulated real-time position history.
     """
     normalized = []
-    for v in VESSELS_DATA:
-        # Step 4 normalized format
+    cached = get_cached_vessels()
+    if not cached:
+        cached = await fetch_ais_vessels()
+    for v in cached:
+        vid = str(v.get("id") or "")
+        src = str(v.get("source") or "")
+        if (
+            v.get("is_demo")
+            or v.get("isSimulatedDemo")
+            or vid.startswith(("DEMO_", "SHP-"))
+        ):
+            continue
+        # Real live AIS breadcrumbs
         positions = [
             {
                 "lat": r["lat"],
                 "lng": r["lng"],
-                "timestamp": v["trackStart"],
+                "timestamp": r.get("timestamp") or v.get("trackStart", "Live"),
                 "speed": v["speed"],
                 "course": v["heading"],
             }
@@ -478,9 +511,12 @@ def get_vessels():
             "positions": positions,
             "routeCoordinates": v["routes"],
             "trackPointsCount": len(v["routes"]),
-            "trackStart": v["trackStart"],
-            "trackEnd": v["trackEnd"],
-            "dataSource": "Global Fishing Watch AIS",
+            "trackStart": v.get("trackStart", "Live"),
+            "trackEnd": v.get("trackEnd", "Live"),
+            "dataSource": v.get("source") or "Global AIS",
+            "continent": v.get("continent") or v.get("ocean_basin"),
+            "oceanBasin": v.get("ocean_basin"),
+            "riskScore": v.get("risk_score"),
             "isSimulatedDemo": False,
         })
     return normalized

@@ -28,7 +28,7 @@ export default function AssetSidebar({ asset, onClose, onCenterOnMap }: AssetSid
     );
   }
 
-  const { name, callsign, type, status, id, lastUpdate } = asset;
+  const { name, callsign, status, id, lastUpdate } = asset;
 
   return (
     <aside className="glass-panel flex h-full flex-col overflow-hidden rounded-xl">
@@ -77,9 +77,11 @@ export default function AssetSidebar({ asset, onClose, onCenterOnMap }: AssetSid
       </div>
 
       {/* Sub-header meta strip */}
-      <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface-hover)] px-4 py-2 text-[10.5px] font-mono text-[var(--text-muted)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-hover)] px-4 py-2 text-[10.5px] font-mono text-[var(--text-muted)]">
         <span>ID: {id}</span>
-        <span className="capitalize">{type} Target</span>
+        <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-300">
+          Source: {(asset as { dataSource?: string }).dataSource || "GFW / OpenWaters / Digitraffic"}
+        </span>
         <span className="text-[var(--text-primary)]">{lastUpdate}</span>
       </div>
 

@@ -28,7 +28,7 @@ export default function OilSpillDetection({ onAddNotification }: OilSpillDetecti
         <Stat label="Active Spreading Spills" value={`${activeSpills.length} detected`} accent="text-red-400" icon={AlertTriangle} />
         <Stat label="Estimated Spreading Area" value={`${totalArea} km²`} accent="text-text-primary" icon={Droplets} />
         <Stat label="Primary Hazard Sector" value="1.264°N, 103.820°E" accent="text-text-primary" icon={MapPin} />
-        <Stat label="Fleet Surveillance" value={`${assets.length} Waterships`} accent="text-text-secondary" icon={Radio} />
+        <Stat label="Fleet Surveillance" value={`${assets.length} Vessels`} accent="text-text-secondary" icon={Radio} />
       </div>
       <div className="h-[520px] w-full xl:h-[620px]">
         <TrackingMap

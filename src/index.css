@@ -333,3 +333,14 @@ input[type="range"].playback-range::-moz-range-track {
   pointer-events: none;
 }
 
+
+:root select option,
+:root.dark select option {
+  background-color: #0f172a;
+  color: #f1f5f9;
+}
+
+:root.light select option {
+  background-color: #ffffff;
+  color: #0f172a;
+}

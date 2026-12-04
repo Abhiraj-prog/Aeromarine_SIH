@@ -260,7 +260,7 @@ export default function IncidentReports() {
                     <button
                       onClick={() => handleDownloadReportRecord(report)}
                       title={`Download ${report.filename}`}
-                      className="focus-ring flex items-center gap-1.5 rounded-lg border border-border bg-text-primary text-background px-3 py-1.5 text-[11.5px] font-bold hover:opacity-90 transition-opacity shadow-sm"
+                      className="focus-ring flex items-center gap-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white px-3 py-1.5 text-[11.5px] font-medium transition-colors shadow-sm"
                     >
                       <Download size={13} />
                       <span>PDF</span>

@@ -65,7 +65,7 @@ export default function Analytics() {
                   <span>{criticalSeverityCount} incident(s) ({((criticalSeverityCount / totalIncidents) * 100).toFixed(0)}%)</span>
                 </div>
                 <div className="h-2 rounded-full bg-border overflow-hidden">
-                  <div className="h-full bg-text-primary rounded-full" style={{ width: `${(criticalSeverityCount / totalIncidents) * 100}%` }} />
+                  <div className="h-full bg-rose-500 rounded-full" style={{ width: `${(criticalSeverityCount / totalIncidents) * 100}%` }} />
                 </div>
               </div>
 

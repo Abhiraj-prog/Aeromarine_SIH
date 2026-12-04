@@ -22,29 +22,237 @@ import MapLegend from "./MapLegend";
 
 export type MapStyle = "dark" | "imagery" | "hybrid";
 
+import type { SpillDetectionResult } from "../../lib/api";
+
+export interface DemoSpillScenarioConfig {
+  trigger: number;
+  vesselName: string;
+  lat: number;
+  lon: number;
+  heading: number;
+  seed?: number;
+}
+
+export interface RegionPresetTarget {
+  center: [number, number];
+  zoom: number;
+  trigger: number;
+}
+
 interface TrackingMapProps {
   assets: MaritimeAsset[];
   selectedAssetId: string | null;
   onSelectAsset: (id: string | null) => void;
   onSelectSpill?: (spillId: string | null) => void;
+  liveDetection?: SpillDetectionResult | null;
+  routesTrigger?: number;
+  demoSpillScenario?: DemoSpillScenarioConfig | null;
+  regionPreset?: RegionPresetTarget | null;
   className?: string;
 }
 
-const GLOBAL_CENTER: [number, number] = [20, 10];
-const GLOBAL_DEFAULT_ZOOM = 2.4;
+const GLOBAL_CENTER: [number, number] = [15.0, 20.0];
+const GLOBAL_DEFAULT_ZOOM = 2.2;
 
 export default function TrackingMap({
   assets,
   selectedAssetId,
   onSelectAsset,
   onSelectSpill,
+  liveDetection,
+  routesTrigger = 0,
+  demoSpillScenario = null,
+  regionPreset = null,
   className = "h-[560px] w-full",
 }: TrackingMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const demoLayerGroupRef = useRef<L.LayerGroup | null>(null);
+  const liveDetectionLayerRef = useRef<L.LayerGroup | null>(null);
 
   const [mapStyle, setMapStyle] = useState<MapStyle>("dark");
   const [showRoutes, setShowRoutes] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (routesTrigger > 0) {
+      setShowRoutes(true);
+    }
+  }, [routesTrigger]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (!demoLayerGroupRef.current) {
+      demoLayerGroupRef.current = L.layerGroup().addTo(map);
+    }
+    const demoGroup = demoLayerGroupRef.current;
+    demoGroup.clearLayers();
+
+    if (!demoSpillScenario || demoSpillScenario.trigger <= 0) {
+      return;
+    }
+
+    const { vesselName, lat: endLat, lon: endLon, heading, seed = 42 } = demoSpillScenario;
+    const headingRad = (heading * Math.PI) / 180;
+    const perpLat = -Math.sin(headingRad);
+    const perpLon = Math.cos(headingRad);
+    const curveAmp = (((seed % 11) - 5) / 5) * 0.004;
+    const trailWeight = 7 + (seed % 7);
+    // ~8 km upstream (~0.07 deg) opposite to heading
+    const startLat = endLat - Math.cos(headingRad) * 0.07;
+    const startLon = endLon - Math.sin(headingRad) * 0.07;
+    const totalMs = 7500;
+
+    map.flyTo([endLat, endLon], 10, { duration: 1.2 });
+
+    // Dashed cyan trajectory line
+    L.polyline(
+      [
+        [startLat, startLon],
+        [endLat, endLon],
+      ],
+      {
+        color: "#06b6d4",
+        weight: 2,
+        opacity: 0.7,
+        dashArray: "6 6",
+      }
+    ).addTo(demoGroup);
+
+    const makeShipIcon = (labelText: string, isDischarging: boolean) =>
+      L.divIcon({
+        className: "demo-rogue-ship-icon",
+        html: `<div style="display:flex;align-items:center;gap:6px;transform:translate(-14px,-14px);">
+          <div style="position:relative;width:28px;height:28px;display:flex;align-items:center;justify-content:center;">
+            <div style="position:absolute;inset:0;border-radius:9999px;background:${
+              isDischarging ? "rgba(239,68,68,0.35)" : "rgba(6,182,212,0.35)"
+            };box-shadow:0 0 16px ${
+          isDischarging ? "rgba(239,68,68,0.9)" : "rgba(245,158,11,0.9)"
+        };"></div>
+            <svg width="20" height="20" viewBox="0 0 24 24" style="transform:rotate(${heading}deg);position:relative;z-index:1;">
+              <path d="M12 2L19 19L12 15L5 19L12 2Z" fill="${
+                isDischarging ? "#ef4444" : "#f59e0b"
+              }" stroke="#ffffff" stroke-width="1.5"/>
+            </svg>
+          </div>
+          <span style="background:rgba(15,23,42,0.92);color:${
+            isDischarging ? "#fca5a5" : "#67e8f9"
+          };border:1px solid ${
+          isDischarging ? "rgba(239,68,68,0.7)" : "rgba(6,182,212,0.7)"
+        };padding:2px 8px;border-radius:4px;font-size:11px;font-weight:700;white-space:nowrap;">${labelText}</span>
+        </div>`,
+        iconSize: [28, 28],
+      });
+
+    const marker = L.marker([startLat, startLon], {
+      icon: makeShipIcon(`🚢 ${vesselName} (APPROACHING)`, false),
+      zIndexOffset: 1000,
+    }).addTo(demoGroup);
+
+    const trail = L.polyline([], {
+      color: "#7f1d1d",
+      weight: trailWeight,
+      opacity: 0.9,
+      lineCap: "round",
+    }).addTo(demoGroup);
+    const amberHalo = L.polyline([], {
+      color: "#d97706",
+      weight: trailWeight + 7,
+      opacity: 0.4,
+      lineCap: "round",
+    }).addTo(demoGroup);
+    const plume = L.circle([endLat, endLon], {
+      radius: 0,
+      color: "#dc2626",
+      weight: 1.5,
+      fillColor: "#92400e",
+      fillOpacity: 0.35,
+    }).addTo(demoGroup);
+
+    let sarSweep: L.Rectangle | null = null;
+    let sarScanline: L.Polyline | null = null;
+    let switchedToDischarge = false;
+    const trailPoints: [number, number][] = [];
+    const startTime = performance.now();
+    let rafId = 0;
+
+    const tick = (now: number) => {
+      const elapsed = now - startTime;
+
+      // Stage 1 (0 - 3.0s): Ship approaches; Stage 2 (3.0 - 5.5s): Active oil discharge
+      if (elapsed <= 5500) {
+        const moveT = Math.min(1, elapsed / 5500);
+        const curLat = startLat + (endLat - startLat) * moveT;
+        const curLon = startLon + (endLon - startLon) * moveT;
+        marker.setLatLng([curLat, curLon]);
+
+        if (elapsed >= 3000) {
+          if (!switchedToDischarge) {
+            switchedToDischarge = true;
+            marker.setIcon(makeShipIcon(`⚠️ ACTIVE DISCHARGE: ${vesselName} releasing oil`, true));
+          }
+          const plumeT = Math.min(1, (elapsed - 3000) / 2500);
+          const wobble = Math.sin(plumeT * Math.PI * 2) * curveAmp;
+          trailPoints.push([curLat + perpLat * wobble, curLon + perpLon * wobble]);
+          trail.setLatLngs(trailPoints);
+          amberHalo.setLatLngs(trailPoints);
+          plume.setLatLng([curLat, curLon]);
+          plume.setRadius(plumeT * 1800);
+        }
+      } else {
+        marker.setLatLng([endLat, endLon]);
+      }
+
+      // Stage 3 (5.5s - 7.5s): Sentinel-1 SAR orbital scan swath + moving radar scanline
+      if (elapsed >= 5500 && elapsed <= totalMs) {
+        const scanT = (elapsed - 5500) / 2000;
+        const swathLon = endLon - 0.08 + scanT * 0.16;
+        const bounds: L.LatLngBoundsExpression = [
+          [endLat - 0.05, swathLon - 0.025],
+          [endLat + 0.05, swathLon + 0.025],
+        ];
+        if (!sarSweep) {
+          sarSweep = L.rectangle(bounds, {
+            color: "#06b6d4",
+            weight: 2,
+            fillColor: "#06b6d4",
+            fillOpacity: 0.2,
+            dashArray: "6 4",
+          }).addTo(demoGroup);
+          sarScanline = L.polyline(
+            [
+              [endLat - 0.05, swathLon],
+              [endLat + 0.05, swathLon],
+            ],
+            { color: "#22d3ee", weight: 3, opacity: 0.95 }
+          ).addTo(demoGroup);
+        } else {
+          sarSweep.setBounds(bounds);
+          sarScanline?.setLatLngs([
+            [endLat - 0.05, swathLon],
+            [endLat + 0.05, swathLon],
+          ]);
+        }
+      } else if (elapsed > totalMs && sarSweep) {
+        sarSweep.remove();
+        sarScanline?.remove();
+        sarSweep = null;
+        sarScanline = null;
+      }
+
+      if (elapsed < totalMs) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = requestAnimationFrame(tick);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      demoGroup.clearLayers();
+    };
+  }, [demoSpillScenario]);
   const [showOilSpills, setShowOilSpills] = useState<boolean>(true);
   const [showSpillTimeline, setShowSpillTimeline] = useState<boolean>(false);
   const [showLegend, setShowLegend] = useState<boolean>(true);
@@ -55,6 +263,7 @@ export default function TrackingMap({
   const [reportModalData, setReportModalData] = useState<OilSpillReportData | null>(null);
   const [cursorCoords, setCursorCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [currentZoom, setCurrentZoom] = useState<number>(GLOBAL_DEFAULT_ZOOM);
+  const [viewportTick, setViewportTick] = useState<number>(0);
 
   const layersRef = useRef<{
     dark: L.TileLayer;
@@ -98,6 +307,7 @@ export default function TrackingMap({
       "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
       {
         attribution: "Tiles &copy; Esri, Maxar",
+        maxNativeZoom: 17,
         maxZoom: 19,
       }
     );
@@ -105,7 +315,7 @@ export default function TrackingMap({
     // Reference labels & borders
     const labels = L.tileLayer(
       "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
-      { maxZoom: 19, pane: "overlayPane" }
+      { maxNativeZoom: 17, maxZoom: 19, pane: "overlayPane" }
     );
 
     dark.addTo(map);
@@ -113,6 +323,12 @@ export default function TrackingMap({
     const routes = L.layerGroup().addTo(map);
     const markers = L.layerGroup().addTo(map);
     const oilSpills = L.layerGroup().addTo(map);
+
+    // Nautical Sea View overlay (OpenSeaMap seamarks)
+    L.tileLayer("https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png", {
+      maxZoom: 18,
+      opacity: 0.75,
+    }).addTo(map);
 
     layersRef.current = { dark, imagery, labels, markers, routes, oilSpills };
 
@@ -129,6 +345,10 @@ export default function TrackingMap({
 
     map.on("zoomend", () => {
       setCurrentZoom(map.getZoom());
+      setViewportTick((t) => t + 1);
+    });
+    map.on("moveend", () => {
+      setViewportTick((t) => t + 1);
     });
 
     const resizeObserver = new ResizeObserver(() => map.invalidateSize());
@@ -238,15 +458,38 @@ export default function TrackingMap({
     );
   }, [filteredSpills, selectedSpillId, showOilSpills]);
 
-  // Render Asset Markers
+  // Fly-to region preset
   useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !regionPreset || regionPreset.trigger <= 0) return;
+    map.flyTo(regionPreset.center, regionPreset.zoom, { duration: 1.1 });
+  }, [regionPreset]);
+
+  // Render Asset Markers with viewport culling & zoom-based decluttering
+  useEffect(() => {
+    const map = mapRef.current;
     const layers = layersRef.current;
-    if (!layers) return;
+    if (!map || !layers) return;
 
     layers.markers.clearLayers();
+    const paddedBounds = map.getBounds().pad(0.2);
+    const minSepDeg = currentZoom <= 3 ? 2.5 : currentZoom <= 4 ? 1.2 : currentZoom <= 5 ? 0.55 : 0;
+    const placed: Array<{ lat: number; lng: number }> = [];
 
     assets.forEach((asset) => {
       const isSelected = asset.id === selectedAssetId;
+      if (!isSelected && !paddedBounds.contains([asset.latitude, asset.longitude])) {
+        return;
+      }
+
+      if (!isSelected && asset.status !== "warning" && minSepDeg > 0) {
+        const tooClose = placed.some(
+          (p) => Math.abs(p.lat - asset.latitude) < minSepDeg && Math.abs(p.lng - asset.longitude) < minSepDeg
+        );
+        if (tooClose) return;
+      }
+      placed.push({ lat: asset.latitude, lng: asset.longitude });
+
       const icon = createMaritimeDivIcon(asset, isSelected, currentZoom);
 
       const marker = L.marker([asset.latitude, asset.longitude], {
@@ -254,9 +497,16 @@ export default function TrackingMap({
         zIndexOffset: isSelected ? 1000 : asset.status === "warning" ? 500 : 100,
       });
 
+      if (currentZoom >= 6 && !isSelected) {
+        marker.bindTooltip(`${asset.name} (${asset.speed} kts)`, {
+          direction: "top",
+          offset: [0, -10],
+          opacity: 0.9,
+        });
+      }
+
       marker.on("click", (e) => {
         L.DomEvent.stopPropagation(e);
-        // Mutual exclusion: when selecting a vessel, clear selected spill
         setSelectedSpillId(null);
         onSelectSpillRef.current?.(null);
         onSelectAssetRef.current(asset.id);
@@ -264,7 +514,7 @@ export default function TrackingMap({
 
       marker.addTo(layers.markers);
     });
-  }, [assets, selectedAssetId, currentZoom]);
+  }, [assets, selectedAssetId, currentZoom, viewportTick]);
 
   // Fly-to selected asset
   const prevSelectedIdRef = useRef<string | null>(null);
@@ -298,6 +548,60 @@ export default function TrackingMap({
   function zoomOut() {
     mapRef.current?.zoomOut();
   }
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (!liveDetectionLayerRef.current) {
+      liveDetectionLayerRef.current = L.layerGroup().addTo(map);
+    }
+    const liveGroup = liveDetectionLayerRef.current;
+    liveGroup.clearLayers();
+    demoLayerGroupRef.current?.clearLayers();
+
+    if (!liveDetection) return;
+
+    if (liveDetection.sarPreviewUrl && liveDetection.bounds) {
+      L.imageOverlay(liveDetection.sarPreviewUrl, liveDetection.bounds, {
+        opacity: 0.78,
+      }).addTo(liveGroup);
+    }
+
+    if (liveDetection.geojson) {
+      L.geoJSON(liveDetection.geojson, {
+        style: {
+          color: "#ff00ff",
+          weight: 2,
+          fillColor: "#ff00ff",
+          fillOpacity: 0.38,
+        },
+      }).addTo(liveGroup);
+    }
+
+    if (liveDetection.suspectVessels?.length) {
+      for (const suspect of liveDetection.suspectVessels) {
+        const sLat = suspect.latitude ?? (suspect as unknown as { lat?: number }).lat;
+        const sLon = suspect.longitude ?? (suspect as unknown as { lon?: number }).lon;
+        if (sLat == null || sLon == null) continue;
+        L.circleMarker([sLat, sLon], {
+          radius: 9,
+          color: "#ef4444",
+          weight: 2.5,
+          fillColor: "#ef4444",
+          fillOpacity: 0.45,
+        })
+          .bindPopup(
+            `<strong>SUSPECT: ${suspect.name}</strong><br/>MMSI: ${suspect.mmsi}<br/>Distance: ${suspect.distanceKm} km<br/>Attribution Score: ${suspect.attributionScore}%`
+          )
+          .addTo(liveGroup);
+      }
+    }
+
+    if (liveDetection.bounds) {
+      map.flyToBounds(liveDetection.bounds, { padding: [40, 40], maxZoom: 12 });
+    }
+  }, [liveDetection]);
 
   return (
     <div className={`relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-deep)] shadow-2xl ${className}`}>

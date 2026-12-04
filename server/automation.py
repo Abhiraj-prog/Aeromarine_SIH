@@ -258,6 +258,7 @@ async def execute_autonomous_reporting_pipeline(
     original_size: Optional[Dict[str, int]] = None,
     coordinates: str = "1.264 N, 103.820 E",
     base_url: str = "http://127.0.0.1:8000",
+    suspect_vessel: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Generates PDF and dispatches alerts asynchronously without interrupting inference response."""
     now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -271,33 +272,71 @@ async def execute_autonomous_reporting_pipeline(
         "severity": severity,
         "coordinates": coordinates,
         "image_type": image_type,
+        "suspect_vessel": suspect_vessel or "Unidentified",
     }
 
+    errors: list[str] = []
+    pdf_path: Optional[Path] = None
+    pdf_generated = False
+
     # 1. Generate PDF
-    pdf_path = generate_pdf_report(
-        incident_id=incident_id,
-        timestamp_utc=now_utc,
-        confidence=confidence,
-        area_km2=area_km2,
-        severity=severity,
-        coordinates=coordinates,
-        overlay_png_b64=overlay_png_b64,
-        image_type=image_type,
-        original_size=original_size,
-    )
+    try:
+        pdf_path = generate_pdf_report(
+            incident_id=incident_id,
+            timestamp_utc=now_utc,
+            confidence=confidence,
+            area_km2=area_km2,
+            severity=severity,
+            coordinates=coordinates,
+            overlay_png_b64=overlay_png_b64,
+            image_type=image_type,
+            original_size=original_size,
+        )
+        pdf_generated = pdf_path.exists()
+    except Exception as exc:
+        logger.error("PDF generation failed for %s: %s", incident_id, exc)
+        errors.append(f"PDF: {exc}")
 
     report_download_url = f"{base_url.rstrip('/')}/reports/{incident_id}.pdf"
 
     # 2. Email Dispatch
-    email_status = send_email_report(incident_id, pdf_path, telemetry)
+    email_status: Dict[str, Any] = {"sent": False}
+    try:
+        if pdf_path is not None:
+            email_status = send_email_report(incident_id, pdf_path, telemetry)
+        else:
+            email_status = {"sent": False, "reason": "pdf_missing"}
+    except Exception as exc:
+        logger.error("Email dispatch failed for %s: %s", incident_id, exc)
+        email_status = {"sent": False, "reason": str(exc)}
+        errors.append(f"Email: {exc}")
 
     # 3. Webhook Dispatch
-    webhook_status = await send_webhook_alert(incident_id, telemetry, report_download_url)
+    webhook_status: Dict[str, Any] = {"sent": False}
+    try:
+        webhook_status = await send_webhook_alert(incident_id, telemetry, report_download_url)
+    except Exception as exc:
+        logger.error("Webhook dispatch failed for %s: %s", incident_id, exc)
+        webhook_status = {"sent": False, "reason": str(exc)}
+        errors.append(f"Webhook: {exc}")
+
+    email_sent = bool(email_status.get("sent", False))
+    webhook_sent = bool(webhook_status.get("sent", False))
+    dispatch_status = (
+        "PDF generated; "
+        + ("Email sent; " if email_sent else "Email skipped (SMTP not configured); ")
+        + ("Webhook sent" if webhook_sent else "Webhook skipped (not configured)")
+    )
 
     return {
         "incident_id": incident_id,
-        "pdf_path": str(pdf_path),
+        "pdf_path": str(pdf_path) if pdf_path else None,
+        "pdfGenerated": pdf_generated,
         "report_download_url": report_download_url,
         "email_status": email_status,
         "webhook_status": webhook_status,
+        "emailSent": email_sent,
+        "webhookSent": webhook_sent,
+        "dispatchStatus": dispatch_status,
+        "dispatchError": "; ".join(errors) if errors else None,
     }

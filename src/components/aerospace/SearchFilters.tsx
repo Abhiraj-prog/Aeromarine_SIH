@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Filter,
-  Pause,
-  Play,
   RotateCcw,
   Search,
   SlidersHorizontal,
@@ -31,8 +29,8 @@ interface SearchFiltersProps {
 }
 
 const typeOptions: { value: AssetTypeFilter; label: string }[] = [
-  { value: "all", label: "All Waterships" },
-  { value: "vessel", label: "Waterships" },
+  { value: "all", label: "All Vessels" },
+  { value: "vessel", label: "Vessels" },
 ];
 
 const statusOptions: { value: AssetStatusFilter; label: string; dotColor?: string }[] = [
@@ -42,8 +40,6 @@ const statusOptions: { value: AssetStatusFilter; label: string; dotColor?: strin
   { value: "inactive", label: "Inactive", dotColor: "bg-text-muted" },
 ];
 
-const speedOptions = [1, 2, 5, 10];
-
 export default function SearchFilters({
   searchQuery,
   onSearchChange,
@@ -51,10 +47,6 @@ export default function SearchFilters({
   onTypeFilterChange,
   statusFilter,
   onStatusFilterChange,
-  isPlaying,
-  onTogglePlay,
-  speed,
-  onSpeedChange,
   onResetSimulation,
   totalFiltered,
   matchingAssets = [],
@@ -163,61 +155,15 @@ export default function SearchFilters({
           )}
         </div>
 
-        {/* Live Simulation Status & Playback Controls */}
+        {/* Live AIS Refresh */}
         <div className="flex flex-wrap items-center gap-2.5 sm:ml-auto">
-          {/* Monochrome Live Simulation Badge */}
-          <div className="flex items-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--surface-hover)] px-3 py-1 text-[11.5px] font-semibold text-[var(--text-primary)] shadow-sm">
-            <span className="relative flex h-2.5 w-2.5">
-              {isPlaying && (
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--text-primary)] opacity-75" />
-              )}
-              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[var(--text-primary)]" />
-            </span>
-            <span>● LIVE SIMULATION</span>
-            <span className="hidden sm:inline text-[10px] font-normal text-[var(--text-muted)]">
-              (Simulated Telemetry)
-            </span>
-          </div>
-
-          {/* Play/Pause Button */}
-          <button
-            onClick={onTogglePlay}
-            className={`focus-ring flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-medium transition-colors ${
-              isPlaying
-                ? "border-[var(--border-strong)] bg-[var(--card)] text-[var(--text-primary)] shadow-sm hover:bg-[var(--surface-hover)]"
-                : "border-[var(--border)] bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-            title={isPlaying ? "Pause Simulation" : "Resume Live Simulation"}
-          >
-            {isPlaying ? <Pause size={13} /> : <Play size={13} />}
-            <span>{isPlaying ? "Pause" : "Resume"}</span>
-          </button>
-
-          {/* Speed Multiplier Pills */}
-          <div className="flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface-hover)] p-0.5 text-[11px] font-mono">
-            {speedOptions.map((s) => (
-              <button
-                key={s}
-                onClick={() => onSpeedChange(s)}
-                className={`rounded px-2 py-1 transition-colors ${
-                  speed === s
-                    ? "bg-[var(--card)] text-[var(--text-primary)] font-semibold shadow-sm border border-[var(--border-strong)]"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
-                }`}
-                title={`Simulation Speed ${s}x`}
-              >
-                {s}x
-              </button>
-            ))}
-          </div>
-
-          {/* Reset button */}
           <button
             onClick={onResetSimulation}
-            className="focus-ring rounded-lg border border-[var(--border)] p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors"
-            title="Reset Simulation Positions"
+            className="focus-ring flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors"
+            title="Refresh Live AIS Feed"
           >
-            <RotateCcw size={14} />
+            <RotateCcw size={13} />
+            <span>Refresh Live AIS</span>
           </button>
         </div>
       </div>

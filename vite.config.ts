@@ -5,8 +5,25 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   plugins: [react()],
   server: {
+    watch: {
+      ignored: [
+        "**/server/**",
+        "**/*.db",
+        "**/*.db-wal",
+        "**/*.db-shm",
+        "**/*.sqlite",
+        "**/*.tif",
+        "**/*.pdf",
+        "**/generated_reports/**",
+        "**/incoming_sar/**",
+      ],
+    },
     proxy: {
       '/api': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
+      '/reports': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
       },

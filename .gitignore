@@ -30,3 +30,7 @@ dist-ssr
 
 # Office temporary lock files
 ~$*
+
+# Incoming SAR imagery and local databases
+server/incoming_sar/
+*.db

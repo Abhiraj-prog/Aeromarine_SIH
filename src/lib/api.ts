@@ -3,6 +3,21 @@
 // VITE_API_BASE_URL at build time to point at a separately-hosted backend.
 export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
 
+export interface SuspectVessel {
+  id: string;
+  name: string;
+  mmsi: string;
+  imo?: string;
+  vesselType?: string;
+  flag?: string;
+  latitude: number;
+  longitude: number;
+  heading: number;
+  distanceKm: number;
+  headingAlignment: number;
+  attributionScore: number;
+}
+
 export interface SpillDetectionResult {
   spillDetected: boolean;
   spillPixelFraction: number;
@@ -20,6 +35,12 @@ export interface SpillDetectionResult {
   dispatch_status?: string;
   severity?: string;
   coordinates?: string;
+  bounds?: [[number, number], [number, number]] | null;
+  center?: [number, number] | null;
+  geojson?: GeoJSON.FeatureCollection | null;
+  sarPreviewUrl?: string | null;
+  suspectVessels?: SuspectVessel[];
+  isDemo?: boolean;
 }
 
 export async function detectSpill(file: File, coverageAreaKm2 = 100): Promise<SpillDetectionResult> {
@@ -68,5 +89,63 @@ export async function checkBackendHealth(): Promise<boolean> {
     return res.ok;
   } catch {
     return false;
+  }
+}
+
+export interface SatSyncResult {
+  status: string;
+  synced_files: string[];
+  checked_aois: string[];
+  errors: string[];
+}
+
+export async function syncLiveSatellite(): Promise<SatSyncResult & Partial<SpillDetectionResult>> {
+  const res = await fetch(`${API_BASE}/api/sat/sync`, { method: "POST" });
+  if (!res.ok) {
+    throw new Error(`Satellite sync failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export interface SimulateSpillPayload {
+  vessel_name?: string;
+  mmsi?: string;
+  lat?: number;
+  lon?: number;
+  heading?: number;
+  scenario_name?: string;
+  seed?: number;
+}
+
+export interface SimulateSpillResponse extends Partial<SpillDetectionResult> {
+  auto_reported?: boolean;
+  pdfGenerated?: boolean;
+  emailSent?: boolean;
+  webhookSent?: boolean;
+  dispatchStatus?: string;
+  dispatchError?: string | null;
+  reportUrl?: string;
+  report_download_url?: string;
+  dispatch_status?: string;
+  incident?: Record<string, unknown>;
+}
+
+export async function simulateSpillDemo(payload?: SimulateSpillPayload): Promise<SimulateSpillResponse> {
+  const res = await fetch(`${API_BASE}/api/demo/simulate-spill`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload ?? {}),
+  });
+  if (!res.ok) {
+    throw new Error(`Spill demo simulation failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function cleanupDemoSpills(): Promise<void> {
+  try {
+    await fetch(`${API_BASE}/api/demo/cleanup`, { method: "DELETE" });
+  } catch {
+    // ignore cleanup failure if backend offline
   }
 }
