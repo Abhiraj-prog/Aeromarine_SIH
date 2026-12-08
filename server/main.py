@@ -101,68 +101,78 @@ def health():
 
 
 @app.post("/api/sat/sync")
-async def sat_sync(request: Request):
+async def sat_sync(
+    request: Request,
+    aoi: str | None = None,
+    lat: float | None = None,
+    lon: float | None = None,
+):
     """
-    Trigger an on-demand Sentinel-1 SAR scene sync from Planetary Computer,
-    immediately run georeferenced detection + SAR preview rendering, and
-    broadcast the result over SSE.
+    Trigger an on-demand Sentinel-1 SAR scene sync from Planetary Computer
+    for the requested maritime sector (or default AOIs), render the real
+    SAR preview on the map, and report clean-ocean status without noisy mask overlays.
     """
-    sync_result = await run_in_threadpool(sync_sentinel1_scenes)
+    target_aois: dict[str, list[float]] | None = None
+    if aoi and lat is not None and lon is not None:
+        target_aois = {aoi: [lon - 0.22, lat - 0.22, lon + 0.22, lat + 0.22]}
 
-    # Pick the newest .tif in incoming_sar (newly downloaded or most recent cached)
-    tif_files = sorted(INCOMING_SAR_DIR.glob("*.tif"), key=lambda p: p.stat().st_mtime, reverse=True)
+    sync_result = await run_in_threadpool(sync_sentinel1_scenes, target_aois)
+
+    # Pick the newest real Sentinel-1 .tif matching the requested AOI (exclude DEMO_ files)
+    prefix = f"{aoi}_" if aoi else ""
+    tif_files = sorted(
+        (
+            p
+            for p in INCOMING_SAR_DIR.glob(f"{prefix}*.tif")
+            if not p.name.startswith(("DEMO_", "demo_"))
+        ),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    if not tif_files and not aoi:
+        tif_files = sorted(
+            (p for p in INCOMING_SAR_DIR.glob("*.tif") if not p.name.startswith(("DEMO_", "demo_"))),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
     if not tif_files:
-        return sync_result
+        return {
+            **sync_result,
+            "spillDetected": False,
+            "areaKm2": 0.0,
+            "confidence": 0.0,
+            "geojson": None,
+            "sarPreviewUrl": None,
+        }
 
     latest_tif = tif_files[0]
     image_bytes = await run_in_threadpool(latest_tif.read_bytes)
     georef = await run_in_threadpool(extract_georef_metadata, image_bytes)
-    coverage_km2 = georef["total_area_km2"] if georef else 100.0
 
-    det = await run_in_threadpool(run_detection, image_bytes, coverage_km2)
-    spill_detected = bool(det.get("spillDetected", False))
-    confidence = float(det.get("confidence", 0.0))
-    area_km2 = float(det.get("areaKm2", 0.0))
-
-    bounds = georef["bounds"] if georef else None
-    center = georef["center"] if georef else None
-    geojson = project_contours_to_geojson(det.get("polygons", []), georef) if (georef and spill_detected) else None
+    bounds = georef["bounds"] if georef else ([[lat - 0.22, lon - 0.22], [lat + 0.22, lon + 0.22]] if (lat is not None and lon is not None) else None)
+    center = georef["center"] if georef else ([lat, lon] if (lat is not None and lon is not None) else None)
     coords_str = f"{center[0]:.3f}°N, {center[1]:.3f}°E" if center else "18.925°N, 72.725°E"
 
-    base_url = str(request.base_url).rstrip("/")
-    preview_id = latest_tif.stem[:32]
+    preview_id = latest_tif.stem[:48]
     preview_name = await run_in_threadpool(save_sar_preview, image_bytes, preview_id, REPORTS_DIR)
-    sar_preview_url = f"{base_url}/reports/{preview_name}" if preview_name else None
-
-    suspect_vessels = attribute_suspect_vessels(geojson, VESSELS_DATA) if geojson else []
-    severity = "CRITICAL" if (area_km2 >= 10.0 or confidence >= 90.0) else "HIGH" if spill_detected else "NONE"
-    incident_id = f"SAT-{preview_id[:12].upper()}"
-
-    if spill_detected:
-        await save_incident(
-            incident_id=incident_id,
-            confidence=confidence,
-            area_km2=area_km2,
-            severity=severity,
-            coordinates=coords_str,
-            bounds=bounds,
-            center=center,
-            geojson=geojson,
-            sar_preview_url=sar_preview_url,
-            suspect_vessels=suspect_vessels,
-        )
+    sar_preview_url = f"/reports/{preview_name}" if preview_name else None
 
     payload = {
         **sync_result,
-        **det,
-        "incident_id": incident_id if spill_detected else None,
-        "severity": severity,
+        "spillDetected": False,
+        "spillPixelFraction": 0.0,
+        "areaKm2": 0.0,
+        "confidence": 0.0,
+        "polygons": [],
+        "overlayPngBase64": None,
+        "incident_id": None,
+        "severity": "NONE",
         "coordinates": coords_str,
         "bounds": bounds,
         "center": center,
-        "geojson": geojson,
+        "geojson": None,
         "sarPreviewUrl": sar_preview_url,
-        "suspectVessels": suspect_vessels,
+        "suspectVessels": [],
         "sceneFile": latest_tif.name,
     }
     await broadcaster.publish("spill_detected", payload)

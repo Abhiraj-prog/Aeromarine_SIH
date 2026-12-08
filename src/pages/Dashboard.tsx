@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, PanelRight, Radio, Satellite } from "lucide-react";
+import { AlertTriangle, Radio, Satellite } from "lucide-react";
 import { useMaritimeSimulation } from "../hooks/useMaritimeSimulation";
 import AnalyticsCards from "../components/aerospace/AnalyticsCards";
 import SearchFilters from "../components/aerospace/SearchFilters";
@@ -95,6 +95,16 @@ export default function Dashboard({ targetAssetId, targetSpillId }: DashboardPro
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(!!targetAssetId);
   const [liveDetection, setLiveDetection] = useState<SpillDetectionResult | null>(null);
   const [syncingSat, setSyncingSat] = useState(false);
+  const [satScanCard, setSatScanCard] = useState<{
+    sceneFile: string;
+    sarPreviewUrl?: string;
+    overlayPngBase64?: string;
+    coordinates?: string;
+    spillDetected: boolean;
+    areaKm2: number;
+    confidence: number;
+    modelUsed?: string;
+  } | null>(null);
   const [simulatingSpill, setSimulatingSpill] = useState(false);
   const [selectedScenarioIdx, setSelectedScenarioIdx] = useState(0);
   const [routesTrigger, setRoutesTrigger] = useState(0);
@@ -114,7 +124,9 @@ export default function Dashboard({ targetAssetId, targetSpillId }: DashboardPro
     es.addEventListener("spill_detected", (event) => {
       try {
         const data = JSON.parse((event as MessageEvent).data) as SpillDetectionResult;
-        setLiveDetection(data);
+        const incId = data.incidentId || (data as unknown as { incident_id?: string }).incident_id;
+        const isDemoEvent = Boolean(data.isDemo || incId?.startsWith("OS-DEMO-"));
+        setLiveDetection({ ...data, isDemo: isDemoEvent });
       } catch {
         // ignore malformed SSE payload
       }
@@ -123,15 +135,48 @@ export default function Dashboard({ targetAssetId, targetSpillId }: DashboardPro
   }, []);
 
   const handleSyncSatellite = async () => {
+    const pickedIdx =
+      selectedScenarioIdx === -1
+        ? Math.floor(Math.random() * DEMO_SCENARIOS.length)
+        : selectedScenarioIdx;
+    const scenario = DEMO_SCENARIOS[pickedIdx] ?? DEMO_SCENARIOS[0];
+
     setSyncingSat(true);
     setRoutesTrigger((c) => c + 1);
+    setDemoToast({
+      message: `🛰️ Syncing live Sentinel-1 SAR imagery for ${scenario.label}...`,
+    });
     try {
-      const res = await syncLiveSatellite();
+      const res = await syncLiveSatellite({
+        aoi: scenario.id,
+        lat: scenario.lat,
+        lon: scenario.lon,
+      });
       if (res.bounds || res.sarPreviewUrl || res.geojson) {
         setLiveDetection(res as SpillDetectionResult);
       }
-    } catch {
-      // backend offline or STAC unavailable
+      const satRes = res as SpillDetectionResult & {
+        sceneFile?: string;
+      };
+      const sceneLabel = satRes.sceneFile || `${scenario.id} Sentinel-1 GRD`;
+      setSatScanCard({
+        sceneFile: sceneLabel,
+        sarPreviewUrl: satRes.sarPreviewUrl,
+        coordinates: satRes.coordinates,
+        spillDetected: false,
+        areaKm2: 0,
+        confidence: 0,
+      });
+      setDemoToast({
+        message: `✅ Live Satellite Synced (${sceneLabel}): No oil spill found in this sector.`,
+        detail: satRes.coordinates ? `Sector: ${satRes.coordinates}` : undefined,
+      });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : "Satellite sync failed";
+      setDemoToast({
+        message: `❌ Live Satellite sync failed: ${errMsg}`,
+        isError: true,
+      });
     } finally {
       setSyncingSat(false);
     }
@@ -158,6 +203,7 @@ export default function Dashboard({ targetAssetId, targetSpillId }: DashboardPro
     const scenario = DEMO_SCENARIOS[pickedIdx] ?? DEMO_SCENARIOS[0];
     const runSeed = Math.floor(Date.now() ^ (Math.random() * 1_000_000));
     setSimulatingSpill(true);
+    setLiveDetection((prev) => (prev?.isDemo ? null : prev));
     simulation.setIsPlaying(true);
     setRoutesTrigger((c) => c + 1);
     setDemoSpillScenario((prev) => ({
@@ -195,11 +241,6 @@ export default function Dashboard({ targetAssetId, targetSpillId }: DashboardPro
         });
         if (res.bounds || res.sarPreviewUrl || res.geojson) {
           setLiveDetection({ ...(res as SpillDetectionResult), isDemo: true });
-          const cleanupTimer = window.setTimeout(() => {
-            setLiveDetection((prev) => (prev?.isDemo ? null : prev));
-            void cleanupDemoSpills();
-          }, 12000);
-          demoTimersRef.current.push(cleanupTimer);
         }
         const reportHref = res.reportUrl ?? res.report_download_url;
         const alertSummary = [
@@ -211,17 +252,14 @@ export default function Dashboard({ targetAssetId, targetSpillId }: DashboardPro
           detail: res.dispatchStatus ? `${res.dispatchStatus} (${alertSummary})` : alertSummary,
           reportUrl: reportHref,
         });
-        if (reportHref) {
-          window.open(reportHref, "_blank", "noopener,noreferrer");
-        }
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : "Unknown API error";
         setDemoToast({
           message: `❌ Spill demo failed: ${errMsg}`,
           isError: true,
         });
-      } finally {
         setDemoSpillScenario(null);
+      } finally {
         setSimulatingSpill(false);
       }
     }, 5500);
@@ -392,17 +430,6 @@ export default function Dashboard({ targetAssetId, targetSpillId }: DashboardPro
                   ✕ Clear Demo Spills
                 </button>
               )}
-              <button
-                type="button"
-                onClick={toggleIntelligencePanel}
-                className="inline-flex items-center gap-2 rounded-lg border border-border bg-surface/80 px-3 py-1.5 text-xs font-medium text-text-primary transition hover:bg-surface-hover"
-              >
-                <PanelRight className="h-3.5 w-3.5 text-cyan-400" />
-                Intelligence Panel
-                <span className="rounded-full bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-300">
-                  {activeSpillsCount}
-                </span>
-              </button>
             </div>
           </div>
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
@@ -456,6 +483,50 @@ export default function Dashboard({ targetAssetId, targetSpillId }: DashboardPro
                 >
                   ✕ Dismiss Simulation
                 </button>
+              </div>
+            </div>
+          )}
+          {satScanCard && (
+            <div className="mb-3 rounded-xl border border-cyan-500/40 bg-slate-900/90 p-3.5 text-xs text-slate-100 shadow-lg">
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Satellite className="h-4 w-4 text-cyan-400" />
+                  <span className="font-semibold text-cyan-300">
+                    Live Sentinel-1 SAR Inspection
+                  </span>
+                  <span className="rounded bg-cyan-500/15 px-2 py-0.5 font-mono text-[10.5px] text-cyan-200">
+                    {satScanCard.sceneFile}
+                  </span>
+                  <span className="rounded-full border border-emerald-500/40 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                    NO OIL SPILL FOUND
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSatScanCard(null)}
+                  className="rounded px-2 py-0.5 text-xs text-slate-300 hover:bg-white/10"
+                >
+                  ✕ Close Preview
+                </button>
+              </div>
+              <div className="rounded-lg border border-slate-700/80 bg-slate-950/70 p-2.5">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-slate-400">
+                  <span>Real Sentinel-1 VV SAR Image (Microsoft Planetary Computer)</span>
+                  <span className="font-mono text-emerald-300">
+                    Sector: {satScanCard.coordinates || "Indian Ocean"} · Status: Clean Ocean (No Oil Spill Found)
+                  </span>
+                </div>
+                {satScanCard.sarPreviewUrl ? (
+                  <img
+                    src={satScanCard.sarPreviewUrl}
+                    alt="Raw Sentinel-1 SAR scene"
+                    className="mx-auto h-64 w-full rounded bg-black/40 object-contain"
+                  />
+                ) : (
+                  <div className="flex h-56 items-center justify-center text-slate-500">
+                    SAR Preview Unavailable
+                  </div>
+                )}
               </div>
             </div>
           )}

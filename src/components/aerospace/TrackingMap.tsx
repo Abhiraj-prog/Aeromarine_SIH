@@ -558,13 +558,18 @@ export default function TrackingMap({
     }
     const liveGroup = liveDetectionLayerRef.current;
     liveGroup.clearLayers();
-    demoLayerGroupRef.current?.clearLayers();
 
     if (!liveDetection) return;
 
     if (liveDetection.sarPreviewUrl && liveDetection.bounds) {
       L.imageOverlay(liveDetection.sarPreviewUrl, liveDetection.bounds, {
-        opacity: 0.78,
+        opacity: 0.88,
+      }).addTo(liveGroup);
+      L.rectangle(liveDetection.bounds, {
+        color: "#22d3ee",
+        weight: 2,
+        dashArray: "6 4",
+        fill: false,
       }).addTo(liveGroup);
     }
 

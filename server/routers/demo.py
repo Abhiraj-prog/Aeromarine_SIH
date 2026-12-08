@@ -333,13 +333,16 @@ async def simulate_spill_demo(request: Request, payload: Optional[SimulateSpillR
     result = await run_in_threadpool(run_detection, image_bytes, effective_coverage_km2)
 
     # Extract exact GeoJSON polygon from the generated slick mask so map & GeoTIFF match 100%
+    mask_h, mask_w = mask_bin.shape[:2]
     contours, _ = cv2.findContours(mask_bin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    pixel_polygons: List[List[List[int]]] = []
+    pixel_polygons: List[List[List[float]]] = []
     for cnt in contours:
         if len(cnt) >= 3:
             eps = 0.01 * cv2.arcLength(cnt, True)
             approx = cv2.approxPolyDP(cnt, eps, True)
-            pixel_polygons.append([[int(p[0][0]), int(p[0][1])] for p in approx])
+            pixel_polygons.append(
+                [[round(float(p[0][0]) / mask_w, 6), round(float(p[0][1]) / mask_h, 6)] for p in approx]
+            )
 
     bounds = georef["bounds"] if georef else [[req.lat - 0.04, req.lon - 0.04], [req.lat + 0.04, req.lon + 0.04]]
     center = georef["center"] if georef else [req.lat, req.lon]
@@ -371,7 +374,8 @@ async def simulate_spill_demo(request: Request, payload: Optional[SimulateSpillR
     pdf_filename = f"AeroMarine_Report_{incident_id}.pdf"
     report_path = f"/reports/{pdf_filename}"
     report_url = f"{base_url}{report_path}"
-    sar_preview_url = f"{base_url}/reports/preview_{incident_id}.png"
+    sar_preview_path = f"/reports/preview_{incident_id}.png"
+    sar_preview_url = f"{base_url}{sar_preview_path}"
     coords_str = f"{center[0]:.3f}°N, {center[1]:.3f}°E"
 
     suspect_vessels = attribute_suspect_vessels(geojson, VESSELS_DATA) if geojson else []
@@ -418,12 +422,13 @@ async def simulate_spill_demo(request: Request, payload: Optional[SimulateSpillR
         "bounds": bounds,
         "center": center,
         "geojson": geojson,
-        "sarPreviewUrl": sar_preview_url,
+        "sarPreviewUrl": sar_preview_path,
         "suspectVessels": suspect_vessels,
         "reportUrl": report_path,
         "oilType": oil_type,
         "estimatedVolumeLiters": estimated_volume_liters,
         "archetype": archetype,
+        "isDemo": True,
     }
 
     await save_incident(
@@ -471,7 +476,8 @@ async def simulate_spill_demo(request: Request, payload: Optional[SimulateSpillR
             "bounds": bounds,
             "center": center,
             "geojson": geojson,
-            "sarPreviewUrl": sar_preview_url,
+            "sarPreviewUrl": sar_preview_path,
+            "sar_preview_url": sar_preview_url,
             "suspectVessels": suspect_vessels,
             "incident": incident_record,
             "isDemo": True,

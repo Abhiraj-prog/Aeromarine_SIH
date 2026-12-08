@@ -99,8 +99,17 @@ export interface SatSyncResult {
   errors: string[];
 }
 
-export async function syncLiveSatellite(): Promise<SatSyncResult & Partial<SpillDetectionResult>> {
-  const res = await fetch(`${API_BASE}/api/sat/sync`, { method: "POST" });
+export async function syncLiveSatellite(params?: {
+  aoi?: string;
+  lat?: number;
+  lon?: number;
+}): Promise<SatSyncResult & Partial<SpillDetectionResult>> {
+  const qs = new URLSearchParams();
+  if (params?.aoi) qs.set("aoi", params.aoi);
+  if (params?.lat !== undefined) qs.set("lat", String(params.lat));
+  if (params?.lon !== undefined) qs.set("lon", String(params.lon));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await fetch(`${API_BASE}/api/sat/sync${suffix}`, { method: "POST" });
   if (!res.ok) {
     throw new Error(`Satellite sync failed (${res.status})`);
   }

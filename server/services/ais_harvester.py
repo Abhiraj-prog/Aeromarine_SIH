@@ -267,69 +267,142 @@ def advance_global_vessels(vessels: list[dict[str, Any]], dt_seconds: float = 10
     return vessels
 
 
+def _clean_ship_name(raw: str) -> str:
+    cleaned = raw.split("@@")[0].strip()
+    return " ".join(cleaned.split())
+
+
+async def _lookup_digitraffic_meta(client: httpx.AsyncClient, mmsi: str) -> dict[str, str]:
+    cache_key = f"dt:{mmsi}"
+    now = time.time()
+    cached = _METADATA_CACHE_24H.get(cache_key)
+    if cached and (now - cached[0]) < _METADATA_TTL_SEC:
+        return cached[1]
+    meta: dict[str, str] = {}
+    try:
+        r = await client.get(f"https://meri.digitraffic.fi/api/ais/v1/vessels/{mmsi}", timeout=4.0)
+        if r.status_code == 200:
+            payload = r.json()
+            name = _clean_ship_name(str(payload.get("name") or ""))
+            callsign = str(payload.get("callSign") or "").strip()
+            imo = str(payload.get("imo") or "").strip()
+            if name:
+                meta["name"] = name.title()
+            if callsign:
+                meta["callsign"] = callsign
+            if imo and imo != "0":
+                meta["imo"] = f"IMO {imo}"
+    except Exception:
+        pass
+    _METADATA_CACHE_24H[cache_key] = (now, meta)
+    return meta
+
+
+async def _lookup_gfw_meta(client: httpx.AsyncClient, mmsi: str, token: str) -> dict[str, str]:
+    cache_key = f"gfw:{mmsi}"
+    now = time.time()
+    cached = _METADATA_CACHE_24H.get(cache_key)
+    if cached and (now - cached[0]) < _METADATA_TTL_SEC:
+        return cached[1]
+    meta: dict[str, str] = {}
+    try:
+        r = await client.get(
+            "https://gateway.api.globalfishingwatch.org/v3/vessels/search",
+            params={
+                "where": f"ssvid='{mmsi}'",
+                "datasets[0]": "public-global-vessel-identity:latest",
+                "limit": 1,
+            },
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=5.0,
+        )
+        if r.status_code == 200:
+            entries = r.json().get("entries", [])
+            if entries:
+                info_list = entries[0].get("selfReportedInfo") or entries[0].get("registryInfo") or []
+                info = info_list[0] if info_list else {}
+                name = _clean_ship_name(str(info.get("shipname") or info.get("nShipname") or ""))
+                callsign = str(info.get("callsign") or "").strip()
+                imo = str(info.get("imo") or "").strip()
+                flag = str(info.get("flag") or "").strip()
+                if name:
+                    meta["name"] = name.title()
+                if callsign:
+                    meta["callsign"] = callsign
+                if imo and imo != "0":
+                    meta["imo"] = f"IMO {imo}"
+                if flag:
+                    meta["flag"] = flag
+    except Exception:
+        pass
+    _METADATA_CACHE_24H[cache_key] = (now, meta)
+    return meta
+
+
 async def fetch_digitraffic_ais(limit: int = 30) -> list[dict[str, Any]]:
     """Real-time European AIS from Digitraffic (sog > 2.0, spatially thinned, max 6)."""
     url = "https://meri.digitraffic.fi/api/ais/v1/locations"
-    async with httpx.AsyncClient(timeout=6.0) as client:
+    async with httpx.AsyncClient(timeout=8.0) as client:
         resp = await client.get(url, headers={"Accept-Encoding": "gzip"})
         resp.raise_for_status()
         data = resp.json()
 
-    now_iso = datetime.now(timezone.utc).isoformat()
-    kept: list[dict[str, Any]] = []
-    for feat in data.get("features", [])[:limit * 4]:
-        coords = feat.get("geometry", {}).get("coordinates")
-        props = feat.get("properties", {})
-        mmsi = str(feat.get("mmsi") or props.get("mmsi") or "")
-        sog = float(props.get("sog") or 0.0)
-        if not coords or len(coords) < 2 or not mmsi or sog <= 2.0:
-            continue
-        lng, lat = float(coords[0]), float(coords[1])
-        if any(abs(lat - k["lat"]) < 0.8 and abs(lng - k["lon"]) < 0.8 for k in kept):
-            continue
-        cog = float(props.get("cog") or 0.0)
-        hdg = float(props.get("heading") if props.get("heading") not in (None, 511) else cog)
-        rad_back = math.radians((hdg + 180.0) % 360.0)
-        pts = [(lat + math.cos(rad_back) * step * 0.05, lng + math.sin(rad_back) * step * 0.05) for step in range(7, 0, -1)]
-        pts.append((lat, lng))
-        routes = _expand_waypoints(pts, target_len=8)
-        kept.append({
-            "id": f"AIS-{mmsi}",
-            "mmsi": mmsi,
-            "imo": f"MMSI {mmsi}",
-            "name": f"MV {mmsi}",
-            "callsign": f"DF{mmsi[-4:]}",
-            "vessel_type": "Cargo",
-            "vesselType": "Cargo",
-            "flag": "Europe AIS",
-            "lat": round(lat, 5),
-            "lon": round(lng, 5),
-            "latitude": round(lat, 5),
-            "longitude": round(lng, 5),
-            "speed_knots": round(sog, 1),
-            "speed": round(sog, 1),
-            "heading": round(hdg, 1),
-            "draft_m": 10.2,
-            "draftMeters": 10.2,
-            "beamMeters": 30.0,
-            "origin": "Baltic / North Sea",
-            "destination": "Live AIS",
-            "eta": "Live",
-            "status": "active",
-            "source": "Digitraffic",
-            "continent": "Europe",
-            "ocean_basin": "Europe",
-            "risk_score": 20.0,
-            "route_history": routes,
-            "routes": routes,
-            "last_updated": now_iso,
-            "lastUpdate": "Just now",
-            "trackStart": routes[0]["timestamp"],
-            "trackEnd": now_iso,
-        })
-        if len(kept) >= 6:
-            break
-    return kept
+        now_iso = datetime.now(timezone.utc).isoformat()
+        kept: list[dict[str, Any]] = []
+        for feat in data.get("features", [])[:limit * 4]:
+            coords = feat.get("geometry", {}).get("coordinates")
+            props = feat.get("properties", {})
+            mmsi = str(feat.get("mmsi") or props.get("mmsi") or "")
+            sog = float(props.get("sog") or 0.0)
+            if not coords or len(coords) < 2 or not mmsi or sog <= 2.0:
+                continue
+            lng, lat = float(coords[0]), float(coords[1])
+            if any(abs(lat - k["lat"]) < 0.8 and abs(lng - k["lon"]) < 0.8 for k in kept):
+                continue
+            cog = float(props.get("cog") or 0.0)
+            hdg = float(props.get("heading") if props.get("heading") not in (None, 511) else cog)
+            rad_back = math.radians((hdg + 180.0) % 360.0)
+            pts = [(lat + math.cos(rad_back) * step * 0.05, lng + math.sin(rad_back) * step * 0.05) for step in range(7, 0, -1)]
+            pts.append((lat, lng))
+            routes = _expand_waypoints(pts, target_len=8)
+            meta = await _lookup_digitraffic_meta(client, mmsi)
+            kept.append({
+                "id": f"AIS-{mmsi}",
+                "mmsi": mmsi,
+                "imo": meta.get("imo", f"MMSI {mmsi}"),
+                "name": meta.get("name", f"MV {mmsi}"),
+                "callsign": meta.get("callsign", f"DF{mmsi[-4:]}"),
+                "vessel_type": "Cargo",
+                "vesselType": "Cargo",
+                "flag": "Europe AIS",
+                "lat": round(lat, 5),
+                "lon": round(lng, 5),
+                "latitude": round(lat, 5),
+                "longitude": round(lng, 5),
+                "speed_knots": round(sog, 1),
+                "speed": round(sog, 1),
+                "heading": round(hdg, 1),
+                "draft_m": 10.2,
+                "draftMeters": 10.2,
+                "beamMeters": 30.0,
+                "origin": "Baltic / North Sea",
+                "destination": "Live AIS",
+                "eta": "Live",
+                "status": "active",
+                "source": "Digitraffic",
+                "continent": "Europe",
+                "ocean_basin": "Europe",
+                "risk_score": 20.0,
+                "route_history": routes,
+                "routes": routes,
+                "last_updated": now_iso,
+                "lastUpdate": "Just now",
+                "trackStart": routes[0]["timestamp"],
+                "trackEnd": now_iso,
+            })
+            if len(kept) >= 6:
+                break
+        return kept
 
 
 async def fetch_openwaters_ais() -> list[dict[str, Any]]:
@@ -342,18 +415,90 @@ async def fetch_openwaters_ais() -> list[dict[str, Any]]:
         return resp.json() if isinstance(resp.json(), list) else []
 
 
-async def fetch_gfw_vessels() -> list[dict[str, Any]]:
+async def fetch_gfw_vessels(limit: int = 20) -> list[dict[str, Any]]:
     token = os.getenv("GFW_API_TOKEN", "").strip()
-    if not token or token == "your_global_fishing_watch_token":
+    if not token or token in ("your_global_fishing_watch_token", "your_gfw_api_token_here"):
         return []
-    async with httpx.AsyncClient(timeout=6.0) as client:
-        resp = await client.get(
-            "https://gateway.api.globalfishingwatch.org/v3/vessels/search",
-            params={"datasets[0]": "public-global-vessel-identity:latest", "limit": 20},
+    indian_ocean_polygon = {
+        "type": "Polygon",
+        "coordinates": [[[45.0, -10.0], [100.0, -10.0], [100.0, 26.0], [45.0, 26.0], [45.0, -10.0]]],
+    }
+    async with httpx.AsyncClient(timeout=12.0) as client:
+        resp = await client.post(
+            "https://gateway.api.globalfishingwatch.org/v3/events",
+            params={"limit": limit * 3, "offset": 0},
+            json={
+                "datasets": ["public-global-loitering-events:latest"],
+                "geometry": indian_ocean_polygon,
+            },
             headers={"Authorization": f"Bearer {token}"},
         )
         resp.raise_for_status()
-        return resp.json().get("entries", [])
+        entries = resp.json().get("entries", [])
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        kept: list[dict[str, Any]] = []
+        seen_mmsi: set[str] = set()
+        for entry in entries:
+            pos = entry.get("position") or {}
+            vessel = entry.get("vessel") or {}
+            lat = pos.get("lat")
+            lng = pos.get("lon")
+            mmsi = str(vessel.get("ssvid") or "").strip()
+            if lat is None or lng is None or not mmsi or mmsi in seen_mmsi:
+                continue
+            lat, lng = float(lat), float(lng)
+            if any(abs(lat - k["lat"]) < 0.8 and abs(lng - k["lon"]) < 0.8 for k in kept):
+                continue
+            seen_mmsi.add(mmsi)
+            raw_name = _clean_ship_name(str(vessel.get("name") or ""))
+            meta = await _lookup_gfw_meta(client, mmsi, token) if not raw_name else {}
+            v_name = raw_name.title() if raw_name else meta.get("name", f"Vessel {mmsi}")
+            v_type = str(vessel.get("type") or "Cargo").title()
+            v_flag = str(vessel.get("flag") or meta.get("flag") or "GFW").strip()
+            basin = classify_ocean_basin(lat, lng)
+            hdg = float((int(mmsi) % 360) if mmsi.isdigit() else 90.0)
+            rad_back = math.radians((hdg + 180.0) % 360.0)
+            pts = [(lat + math.cos(rad_back) * step * 0.05, lng + math.sin(rad_back) * step * 0.05) for step in range(7, 0, -1)]
+            pts.append((lat, lng))
+            routes = _expand_waypoints(pts, target_len=8)
+            kept.append({
+                "id": f"GFW-{mmsi}",
+                "mmsi": mmsi,
+                "imo": meta.get("imo", f"MMSI {mmsi}"),
+                "name": v_name,
+                "callsign": meta.get("callsign", f"GFW{mmsi[-4:]}"),
+                "vessel_type": v_type,
+                "vesselType": v_type,
+                "flag": v_flag,
+                "lat": round(lat, 5),
+                "lon": round(lng, 5),
+                "latitude": round(lat, 5),
+                "longitude": round(lng, 5),
+                "speed_knots": 11.5,
+                "speed": 11.5,
+                "heading": round(hdg, 1),
+                "draft_m": 10.5,
+                "draftMeters": 10.5,
+                "beamMeters": 28.0,
+                "origin": "GFW Satellite AIS",
+                "destination": "Global Waters",
+                "eta": "GFW Feed",
+                "status": "active",
+                "source": "GFW",
+                "continent": basin,
+                "ocean_basin": basin,
+                "risk_score": 25.0,
+                "route_history": routes,
+                "routes": routes,
+                "last_updated": now_iso,
+                "lastUpdate": "Just now",
+                "trackStart": routes[0]["timestamp"],
+                "trackEnd": now_iso,
+            })
+            if len(kept) >= limit:
+                break
+        return kept
 
 
 async def fetch_barentswatch_ais() -> list[dict[str, Any]]:
@@ -393,13 +538,16 @@ async def harvest_global_vessels(fallback_vessels: list[dict[str, Any]] | None =
 
     dt_vessels = results[0] if isinstance(results[0], list) else []
     ow_count = len(results[1]) if isinstance(results[1], list) else 0
-    gfw_count = len(results[2]) if isinstance(results[2], list) else 0
+    gfw_vessels = results[2] if isinstance(results[2], list) else []
+    gfw_count = len(gfw_vessels)
     bw_count = len(results[3]) if isinstance(results[3], list) else 0
 
     by_mmsi: dict[str, dict[str, Any]] = {}
     for v in _CORRIDOR_FLEET_CACHE:
         by_mmsi[v["mmsi"]] = v
     for v in dt_vessels:
+        by_mmsi[v["mmsi"]] = v
+    for v in gfw_vessels:
         by_mmsi[v["mmsi"]] = v
 
     combined = list(by_mmsi.values())

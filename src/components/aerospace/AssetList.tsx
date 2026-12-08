@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   AlertTriangle,
   Radio,
@@ -12,11 +13,25 @@ interface AssetListProps {
   onSelectAsset: (id: string) => void;
 }
 
+type FeedFilter = "all" | "live" | "simulated";
+
+function getFeedInfo(id: string): { isLive: boolean; label: string } {
+  if (id.startsWith("GFW-")) {
+    return { isLive: true, label: "GFW SAT" };
+  }
+  if (id.startsWith("AIS-") && !id.startsWith("AIS-REG-")) {
+    return { isLive: true, label: "LIVE AIS" };
+  }
+  return { isLive: false, label: "SIMULATED" };
+}
+
 export default function AssetList({
   assets,
   selectedAssetId,
   onSelectAsset,
 }: AssetListProps) {
+  const [feedFilter, setFeedFilter] = useState<FeedFilter>("all");
+
   if (assets.length === 0) {
     return (
       <div className="glass-panel rounded-xl p-8 text-center text-text-muted">
@@ -27,16 +42,68 @@ export default function AssetList({
     );
   }
 
+  const liveCount = assets.filter((a) => getFeedInfo(a.id).isLive).length;
+  const simCount = assets.length - liveCount;
+  const visibleAssets =
+    feedFilter === "all"
+      ? assets
+      : assets.filter((a) => (feedFilter === "live" ? getFeedInfo(a.id).isLive : !getFeedInfo(a.id).isLive));
+
   return (
     <div className="glass-panel overflow-hidden rounded-xl">
-      <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--card)] px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--card)] px-4 py-3">
         <div className="flex items-center gap-2">
           <Radio size={16} className="text-[var(--text-primary)]" />
           <h3 className="text-[13px] font-semibold text-[var(--text-primary)]">Live Watership Directory</h3>
+          <button
+            type="button"
+            onClick={() => setFeedFilter((prev) => (prev === "live" ? "all" : "live"))}
+            title="Filter Live Ships (click again to show all)"
+            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-mono transition-all cursor-pointer ${
+              feedFilter === "live"
+                ? "border-emerald-400 bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/50"
+                : "border-emerald-500/30 bg-emerald-500/10 text-emerald-500 dark:text-emerald-400 hover:bg-emerald-500/20"
+            }`}
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            {liveCount} Live
+          </button>
+          <button
+            type="button"
+            onClick={() => setFeedFilter((prev) => (prev === "simulated" ? "all" : "simulated"))}
+            title="Filter Simulated Ships (click again to show all)"
+            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-mono transition-all cursor-pointer ${
+              feedFilter === "simulated"
+                ? "border-red-400 bg-red-500/25 text-red-300 ring-1 ring-red-400/50"
+                : "border-red-500/30 bg-red-500/10 text-red-500 dark:text-red-400 hover:bg-red-500/20"
+            }`}
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
+            {simCount} Simulated
+          </button>
         </div>
-        <span className="text-[11px] font-mono text-[var(--text-muted)]">
-          Showing {assets.length} tracked entities
-        </span>
+
+        <div className="flex items-center gap-2">
+          <div className="flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface-hover)] p-0.5 text-[10.5px] font-medium">
+            {(["all", "live", "simulated"] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setFeedFilter(mode)}
+                className={`rounded-md px-2 py-0.5 capitalize transition-colors ${
+                  feedFilter === mode
+                    ? "bg-[var(--card)] text-[var(--text-primary)] shadow-sm"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {mode}
+              </button>
+            ))}
+          </div>
+          <span className="text-[11px] font-mono text-[var(--text-muted)]">
+            Showing {visibleAssets.length} tracked entities
+          </span>
+        </div>
       </div>
 
       <div className="overflow-x-auto max-h-[380px] overflow-y-auto">
@@ -44,9 +111,10 @@ export default function AssetList({
           <thead className="sticky top-0 z-10 border-b border-[var(--border)] bg-[var(--surface-hover)] text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)] backdrop-blur-md">
             <tr>
               <th className="px-3 py-2.5">Asset / Callsign</th>
-              <th className="px-3 py-2.5">Domain / Type</th>
+              <th className="px-3 py-2.5">Feed Source</th>
+              <th className="px-3 py-2.5">Vessel Type</th>
               <th className="px-3 py-2.5">Status</th>
-              <th className="px-3 py-2.5">Altitude / Draft</th>
+              <th className="px-3 py-2.5">Draft</th>
               <th className="px-3 py-2.5">Speed</th>
               <th className="px-3 py-2.5">Heading</th>
               <th className="px-3 py-2.5">Destination / Task</th>
@@ -54,8 +122,9 @@ export default function AssetList({
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--border)]">
-            {assets.map((asset) => {
+            {visibleAssets.map((asset) => {
               const isSelected = asset.id === selectedAssetId;
+              const feed = getFeedInfo(asset.id);
 
               return (
                 <tr
@@ -86,6 +155,23 @@ export default function AssetList({
                         <p className="truncate text-[10.5px] text-[var(--text-muted)]">{asset.name}</p>
                       </div>
                     </div>
+                  </td>
+
+                  <td className="px-3 py-2.5">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-mono font-semibold ${
+                        feed.isLive
+                          ? "border border-emerald-500/30 bg-emerald-500/10 text-emerald-500 dark:text-emerald-400"
+                          : "border border-red-500/30 bg-red-500/10 text-red-500 dark:text-red-400"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          feed.isLive ? "bg-emerald-500" : "bg-red-500"
+                        }`}
+                      />
+                      {feed.label}
+                    </span>
                   </td>
 
                   <td className="px-3 py-2.5 font-medium text-[11.5px]">

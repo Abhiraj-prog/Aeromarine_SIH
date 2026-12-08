@@ -39,7 +39,7 @@ class SARImageDropHandler(FileSystemEventHandler):
         if ext not in VALID_EXTENSIONS:
             return
 
-        if file_path.name.startswith((".", "_temp")):
+        if file_path.name.startswith((".", "_temp", "DEMO_", "demo_")):
             return
 
         # Give file write stream time to finish
