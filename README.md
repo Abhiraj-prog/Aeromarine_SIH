@@ -1,6 +1,7 @@
 # AeroMarine AI — Maritime Intelligence Command Center
 
-An AI-powered maritime surveillance and oil-spill intelligence platform combining live AIS vessel tracking, SAR-image oil-spill segmentation, georeferenced spill mapping, autonomous alerting, and incident reporting. Built for Smart India Hackathon (SIH).
+An AI-powered maritime surveillance and oil-spill intelligence platform combining live AIS vessel tracking, SAR-image oil-spill segmentation, georeferenced spill mapping, autonomous alerting, and incident reporting. Built for Smart India Hackathon (SIH)
+
 
 ## Overview
 
